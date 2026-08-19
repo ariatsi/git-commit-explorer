@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Git Commit Explorer</title>
+  <meta name="description" content="Explorateur de branches et commits GitHub avec dates et heures précises.">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div>
+        <div class="eyebrow">GitHub repository inspector</div>
+        <h1>Git Commit Explorer</h1>
+        <p class="subtitle">
+          Branches, commits, SHA, dates auteur/commit exactes et arborescence des fichiers.
+        </p>
+      </div>
+      <a class="github-link" href="https://github.com" target="_blank" rel="noreferrer">GitHub ↗</a>
+    </header>
+
+    <main>
+      <section class="panel repo-loader">
+        <form id="repoForm">
+          <div class="field grow">
+            <label for="repoUrl">URL du dépôt GitHub</label>
+            <input id="repoUrl" name="repoUrl" type="url"
+                   placeholder="https://github.com/owner/repository"
+                   autocomplete="off" required>
+          </div>
+
+          <div class="field token-field">
+            <label for="token">Token GitHub <span class="muted">(optionnel)</span></label>
+            <div class="password-wrap">
+              <input id="token" name="token" type="password"
+                     placeholder="github_pat_…"
+                     autocomplete="off">
+              <button id="toggleToken" type="button" class="icon-button" aria-label="Afficher/masquer le token">◉</button>
+            </div>
+          </div>
+
+          <button class="primary" type="submit">Analyser</button>
+        </form>
+
+        <div class="helper-row">
+          <span>Le token reste uniquement en mémoire dans cette page.</span>
+          <span id="rateLimit" class="rate-limit"></span>
+        </div>
+      </section>
+
+      <section id="status" class="status hidden" aria-live="polite"></section>
+
+      <section id="repoSummary" class="repo-summary hidden">
+        <div>
+          <div class="eyebrow">Dépôt chargé</div>
+          <h2 id="repoName"></h2>
+          <p id="repoDescription" class="muted"></p>
+        </div>
+        <div class="summary-stats">
+          <div class="stat"><strong id="branchCount">—</strong><span>branches</span></div>
+          <div class="stat"><strong id="defaultBranch">—</strong><span>branche par défaut</span></div>
+          <div class="stat"><strong id="repoVisibility">—</strong><span>visibilité</span></div>
+        </div>
+      </section>
+
+      <section id="workspace" class="workspace hidden">
+        <aside class="panel branches-panel">
+          <div class="panel-heading">
+            <div>
+              <div class="eyebrow">Navigation</div>
+              <h3>Branches</h3>
+            </div>
+            <button id="refreshBranches" class="secondary small" type="button">↻</button>
+          </div>
+
+          <div class="search-wrap">
+            <input id="branchSearch" type="search" placeholder="Filtrer les branches…">
+          </div>
+
+          <div id="branchList" class="branch-list"></div>
+        </aside>
+
+        <section class="content-column">
+          <div class="panel commits-panel">
+            <div class="panel-heading commit-heading">
+              <div>
+                <div class="eyebrow">Historique</div>
+                <h3 id="branchTitle">Sélectionne une branche</h3>
+                <div id="branchHead" class="muted mono small-text"></div>
+              </div>
+
+              <div class="toolbar">
+                <label class="compact-field">
+                  <span>Commits/page</span>
+                  <select id="perPage">
+                    <option>25</option>
+                    <option selected>50</option>
+                    <option>100</option>
+                  </select>
+                </label>
+                <button id="refreshCommits" class="secondary" type="button" disabled>Actualiser</button>
+              </div>
+            </div>
+
+            <div id="commitEmpty" class="empty-state">
+              Choisis une branche à gauche pour afficher son historique.
+            </div>
+
+            <div id="commitList" class="commit-list"></div>
+
+            <div class="pagination">
+              <button id="prevPage" class="secondary" type="button" disabled>← Précédent</button>
+              <span id="pageInfo" class="muted">Page 1</span>
+              <button id="nextPage" class="secondary" type="button" disabled>Suivant →</button>
+            </div>
+          </div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="commitDialog">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <div>
+          <div class="eyebrow">Détails du commit</div>
+          <h2 id="dialogTitle" class="mono"></h2>
+        </div>
+        <button id="closeDialog" class="icon-button close-button" aria-label="Fermer">×</button>
+      </div>
+
+      <div id="commitDetails" class="commit-details"></div>
+
+      <div class="tree-header">
+        <div>
+          <div class="eyebrow">Snapshot</div>
+          <h3>Arborescence des fichiers à ce commit</h3>
+        </div>
+        <span id="treeCount" class="muted"></span>
+      </div>
+
+      <div id="treeStatus" class="muted"></div>
+      <div id="fileTree" class="file-tree"></div>
+    </div>
+  </dialog>
+
+  <template id="branchTemplate">
+    <button class="branch-item" type="button">
+      <span class="branch-icon">⑂</span>
+      <span class="branch-main">
+        <strong class="branch-name"></strong>
+        <span class="branch-sha mono"></span>
+      </span>
+      <span class="branch-arrow">›</span>
+    </button>
+  </template>
+
+  <template id="commitTemplate">
+    <article class="commit-card">
+      <div class="timeline-col">
+        <span class="timeline-dot"></span>
+        <span class="timeline-line"></span>
+      </div>
+
+      <div class="commit-body">
+        <div class="commit-top">
+          <div>
+            <button class="commit-message link-button" type="button"></button>
+            <div class="commit-meta-line">
+              <span class="author-name"></span>
+              <span>•</span>
+              <button class="sha-button mono" type="button" title="Copier le SHA"></button>
+            </div>
+          </div>
+          <a class="open-github secondary small" target="_blank" rel="noreferrer">GitHub ↗</a>
+        </div>
+
+        <div class="dates-grid">
+          <div class="date-box">
+            <span class="date-label">AUTHOR DATE</span>
+            <strong class="author-local"></strong>
+            <span class="author-iso mono"></span>
+          </div>
+          <div class="date-box">
+            <span class="date-label">COMMITTER DATE</span>
+            <strong class="committer-local"></strong>
+            <span class="committer-iso mono"></span>
+          </div>
+        </div>
+
+        <div class="commit-extra">
+          <span class="date-diff-badge hidden">⚠ Author ≠ Committer</span>
+          <span class="parents-info muted"></span>
+        </div>
+      </div>
+    </article>
+  </template>
+
+  <script src="app.js"></script>
+</body>
+</html>
