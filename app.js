@@ -518,13 +518,14 @@
 
   function renderTree(treeData) {
     const entries = treeData.tree || [];
+    const numberFormatter = new Intl.NumberFormat("fr-FR");
+
     els.fileTree.innerHTML = "";
     els.treeStatus.textContent = treeData.truncated
       ? `Arborescence tronquée : dépôt très volumineux (${state.provider}).`
       : "";
     els.treeCount.textContent = `${entries.length.toLocaleString("fr-FR")} entrée${entries.length > 1 ? "s" : ""}`;
 
-    const numberFormatter = new Intl.NumberFormat("fr-FR");
     for (const entry of entries) {
       const row = document.createElement("div");
       row.className = "tree-row";
