@@ -4,10 +4,20 @@
   const API = "https://api.github.com";
   const API_VERSION = "2026-03-10";
 
+  /**
+   * @typedef {Object} RepositoryData
+   * @property {string} full_name
+   * @property {string|null} description
+   * @property {string|null} default_branch
+   * @property {boolean} private
+   * @property {string} [visibility]
+   */
+
   const state = {
     provider: "GitHub",
     owner: "",
     repo: "",
+    /** @type {RepositoryData|null} */
     repoData: null,
     token: "",
     branches: [],
@@ -239,7 +249,7 @@
 
     els.repoName.textContent = state.repoData.full_name;
     els.repoDescription.textContent = state.repoData.description || "Aucune description.";
-    els.branchCount.textContent = state.branches.length;
+    els.branchCount.textContent = String(state.branches.length);
     els.defaultBranch.textContent = state.repoData.default_branch || "—";
     els.repoVisibility.textContent = isGitLab() && state.repoData.visibility === "internal" ? "interne" : state.repoData.private ? "privé" : "public";
     els.repoSummary.classList.remove("hidden");
@@ -358,7 +368,7 @@
 
     for (const item of commits) {
       const node = els.commitTemplate.content.cloneNode(true);
-      const card = node.querySelector(".commit-card");
+      //const card = node.querySelector(".commit-card");
       const msg = node.querySelector(".commit-message");
       const authorName = node.querySelector(".author-name");
       const shaBtn = node.querySelector(".sha-button");
@@ -395,6 +405,8 @@
             ta.style.opacity = "0";
             document.body.appendChild(ta);
             ta.select();
+            // Fallback for environments where the Clipboard API is unavailable.
+            // noinspection JSDeprecatedSymbols
             document.execCommand("copy");
             ta.remove();
           }
@@ -487,8 +499,13 @@
       const fullCommit = await api(
         `/repos/${encodeURIComponent(state.owner)}/${encodeURIComponent(state.repo)}/git/commits/${item.sha}`
       );
+
       const treeSha = fullCommit.data.tree?.sha;
-      if (!treeSha) throw new Error("SHA de l’arbre introuvable.");
+      if (!treeSha) {
+        els.treeStatus.textContent =
+            "Impossible de charger l’arborescence : SHA de l’arbre introuvable.";
+        return;
+      }
 
       const treeResult = await api(
         `/repos/${encodeURIComponent(state.owner)}/${encodeURIComponent(state.repo)}/git/trees/${treeSha}?recursive=1`
@@ -507,13 +524,16 @@
       : "";
     els.treeCount.textContent = `${entries.length.toLocaleString("fr-FR")} entrée${entries.length > 1 ? "s" : ""}`;
 
+    const numberFormatter = new Intl.NumberFormat("fr-FR");
     for (const entry of entries) {
       const row = document.createElement("div");
       row.className = "tree-row";
 
       const icon = entry.type === "tree" ? "▰" : entry.type === "commit" ? "↗" : "▪";
       const cls = entry.type === "tree" ? "tree-folder" : "tree-file";
-      const size = typeof entry.size === "number" ? `${entry.size.toLocaleString("fr-FR")} o` : "";
+      const size = typeof entry.size === "number"
+          ? `${numberFormatter.format(entry.size)} o`
+          : "";
 
       row.innerHTML = `
         <span class="${cls}">${icon}</span>
