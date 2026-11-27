@@ -5,6 +5,7 @@
   const API_VERSION = "2026-03-10";
 
   const state = {
+    provider: "GitHub",
     owner: "",
     repo: "",
     repoData: null,
@@ -54,38 +55,71 @@
   };
 
   function parseRepoUrl(value) {
-    const raw = value.trim().replace(/\.git\/?$/i, "").replace(/\/+$/, "");
     let url;
-
-    try {
-      url = new URL(raw);
-    } catch {
-      throw new Error("URL GitHub invalide.");
+    try { url = new URL(value.trim()); }
+    catch { throw new Error("URL de dépôt invalide."); }
+    const host = url.hostname.toLowerCase();
+    if (url.protocol !== "https:" || url.username || url.password || url.port) {
+      throw new Error("Utilise une URL HTTPS de dépôt.");
     }
-
-    if (!["github.com", "www.github.com"].includes(url.hostname.toLowerCase())) {
-      throw new Error("Cette version accepte les dépôts hébergés sur github.com.");
+    const provider = ["github.com", "www.github.com"].includes(host) ? "GitHub"
+      : ["gitlab.com", "www.gitlab.com"].includes(host) ? "GitLab" : null;
+    if (!provider) throw new Error("Seuls github.com et gitlab.com sont pris en charge.");
+    let parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    if (provider === "GitLab" && parts.includes("-")) parts = parts.slice(0, parts.indexOf("-"));
+    if (provider === "GitHub") parts = parts.slice(0, 2);
+    if (parts.length < 2 || parts.some(p => !p || p.includes("/") || p === "." || p === "..")) {
+      throw new Error("URL attendue : https://github.com/owner/repo ou https://gitlab.com/groupe/projet");
     }
+    parts[parts.length - 1] = parts.at(-1).replace(/\.git$/i, "");
+    if (!parts.at(-1)) throw new Error("Nom de dépôt manquant.");
+    return { provider, owner: parts.slice(0, -1).join("/"), repo: parts.at(-1) };
+  }
 
-    const parts = url.pathname.split("/").filter(Boolean);
-    if (parts.length < 2) {
-      throw new Error("URL attendue : https://github.com/owner/repository");
-    }
+  function isGitLab() { return state.provider === "GitLab"; }
 
-    return { owner: parts[0], repo: parts[1] };
+  function repoPath() {
+    return isGitLab()
+      ? `/projects/${encodeURIComponent(`${state.owner}/${state.repo}`)}`
+      : `/repos/${encodeURIComponent(state.owner)}/${encodeURIComponent(state.repo)}`;
   }
 
   function headers() {
-    const h = {
-      "Accept": "application/vnd.github+json",
+    const h = isGitLab() ? { Accept: "application/json" } : {
+      Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": API_VERSION
     };
-    if (state.token) h["Authorization"] = `Bearer ${state.token}`;
+    if (state.token) {
+      if (isGitLab()) h["PRIVATE-TOKEN"] = state.token;
+      else h.Authorization = `Bearer ${state.token}`;
+    }
     return h;
   }
 
+  function hasNext(response, count, perPage) {
+    const next = response.headers.get("x-next-page");
+    const link = response.headers.get("link");
+    if (next !== null) return Boolean(next);
+    if (link !== null) return /rel="next"/.test(link);
+    // GitLab may not expose pagination headers in some browser contexts.
+    return isGitLab() && count === perPage;
+  }
+
+  function normalizeCommit(c) {
+    if (!isGitLab()) return c;
+    return {
+      sha: c.id, html_url: c.web_url,
+      commit: {
+        message: c.message,
+        author: { name: c.author_name, email: c.author_email, date: c.authored_date },
+        committer: { name: c.committer_name, email: c.committer_email, date: c.committed_date }
+      },
+      parents: (c.parent_ids || []).map(sha => ({ sha }))
+    };
+  }
+
   async function api(path) {
-    const response = await fetch(`${API}${path}`, { headers: headers() });
+    const response = await fetch(`${isGitLab() ? "https://gitlab.com/api/v4" : API}${path}`, { headers: headers() });
     updateRateLimit(response.headers);
 
     if (!response.ok) {
@@ -95,10 +129,11 @@
         if (body?.message) message = body.message;
       } catch {}
 
-      if (response.status === 401) message = "Token GitHub refusé ou expiré.";
+      if (response.status === 401) message = `Token ${state.provider} refusé ou expiré.`;
       if (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0") {
         message = "Quota GitHub API atteint. Ajoute un token GitHub en lecture seule puis réessaie.";
       }
+      if (response.status === 429) message = "Quota API atteint. Réessaie plus tard.";
       if (response.status === 404) {
         message = "Dépôt introuvable, ou dépôt privé inaccessible avec ce token.";
       }
@@ -183,8 +218,10 @@
   }
 
   async function loadRepository() {
-    const { owner, repo } = parseRepoUrl(els.repoUrl.value);
+    const { owner, repo, provider } = parseRepoUrl(els.repoUrl.value);
 
+    state.provider = provider;
+    els.rateLimit.textContent = "";
     state.owner = owner;
     state.repo = repo;
     state.token = els.token.value.trim();
@@ -195,8 +232,8 @@
     els.workspace.classList.add("hidden");
     els.repoSummary.classList.add("hidden");
 
-    const repoResult = await api(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`);
-    state.repoData = repoResult.data;
+    const repoResult = await api(repoPath());
+    state.repoData = isGitLab() ? { ...repoResult.data, full_name: repoResult.data.path_with_namespace, private: repoResult.data.visibility !== "public" } : repoResult.data;
 
     await loadBranches();
 
@@ -204,14 +241,15 @@
     els.repoDescription.textContent = state.repoData.description || "Aucune description.";
     els.branchCount.textContent = state.branches.length;
     els.defaultBranch.textContent = state.repoData.default_branch || "—";
-    els.repoVisibility.textContent = state.repoData.private ? "privé" : "public";
+    els.repoVisibility.textContent = isGitLab() && state.repoData.visibility === "internal" ? "interne" : state.repoData.private ? "privé" : "public";
     els.repoSummary.classList.remove("hidden");
     els.workspace.classList.remove("hidden");
 
     setStatus(`Dépôt chargé : ${state.repoData.full_name}`, "success");
 
     const preferred = state.branches.find(b => b.name === state.repoData.default_branch) || state.branches[0];
-    if (preferred) selectBranch(preferred.name);
+    if (preferred) await selectBranch(preferred.name);
+    else { els.commitList.innerHTML = ""; els.commitEmpty.classList.remove("hidden"); els.commitEmpty.textContent = "Aucune branche."; els.branchTitle.textContent = "Aucune branche"; els.branchHead.textContent = ""; els.refreshCommits.disabled = true; els.prevPage.disabled = true; els.nextPage.disabled = true; }
   }
 
   async function loadBranches() {
@@ -221,12 +259,11 @@
 
     while (true) {
       const { data, response } = await api(
-        `/repos/${encodeURIComponent(state.owner)}/${encodeURIComponent(state.repo)}/branches?per_page=100&page=${page}`
+        `${repoPath()}${isGitLab() ? "/repository" : ""}/branches?per_page=100&page=${page}`
       );
-      all.push(...data);
+      all.push(...(isGitLab() ? data.map(b => ({ ...b, commit: { ...b.commit, sha: b.commit.id } })) : data));
 
-      const link = response.headers.get("link") || "";
-      if (!/rel="next"/.test(link)) break;
+      if (!hasNext(response, data.length, 100)) break;
 
       page += 1;
       // Garde-fou pour éviter une boucle anormale.
@@ -283,7 +320,7 @@
 
     const perPage = Number(els.perPage.value);
     const params = new URLSearchParams({
-      sha: state.currentBranch,
+      [isGitLab() ? "ref_name" : "sha"]: state.currentBranch,
       per_page: String(perPage),
       page: String(state.currentPage)
     });
@@ -296,16 +333,15 @@
 
     try {
       const { data, response } = await api(
-        `/repos/${encodeURIComponent(state.owner)}/${encodeURIComponent(state.repo)}/commits?${params}`
+        `${repoPath()}${isGitLab() ? "/repository" : ""}/commits?${params}`
       );
 
       els.commitEmpty.classList.toggle("hidden", data.length > 0);
       if (!data.length) els.commitEmpty.textContent = "Aucun commit sur cette page.";
 
-      renderCommits(data);
+      renderCommits(data.map(normalizeCommit));
 
-      const link = response.headers.get("link") || "";
-      state.hasNextPage = /rel="next"/.test(link);
+      state.hasNextPage = hasNext(response, data.length, perPage);
 
       els.prevPage.disabled = state.currentPage <= 1;
       els.nextPage.disabled = !state.hasNextPage;
@@ -371,12 +407,13 @@
       });
 
       gh.href = item.html_url;
+      gh.textContent = `${state.provider} ↗`;
       authorLocal.textContent = preciseLocalDate(authorDate);
       authorIso.textContent = `UTC ${utcDate(authorDate)}`;
       committerLocal.textContent = preciseLocalDate(committerDate);
       committerIso.textContent = `UTC ${utcDate(committerDate)}`;
 
-      if (authorDate && committerDate && authorDate !== committerDate) {
+      if (authorDate && committerDate && new Date(authorDate).getTime() !== new Date(committerDate).getTime()) {
         diffBadge.classList.remove("hidden");
         diffBadge.title = `Écart : ${formatDuration(Math.abs(new Date(committerDate) - new Date(authorDate)))}`;
       }
@@ -434,6 +471,19 @@
     els.commitDialog.showModal();
 
     try {
+      if (isGitLab()) {
+        const tree = [];
+        let page = 1;
+        while (true) {
+          const params = new URLSearchParams({ ref: item.sha, recursive: "true", per_page: "100", page: String(page) });
+          const { data, response } = await api(`${repoPath()}/repository/tree?${params}`);
+          tree.push(...data);
+          if (!hasNext(response, data.length, 100)) break;
+          if (++page > 1000) { renderTree({ tree, truncated: true }); return; }
+        }
+        renderTree({ tree });
+        return;
+      }
       const fullCommit = await api(
         `/repos/${encodeURIComponent(state.owner)}/${encodeURIComponent(state.repo)}/git/commits/${item.sha}`
       );
@@ -453,7 +503,7 @@
     const entries = treeData.tree || [];
     els.fileTree.innerHTML = "";
     els.treeStatus.textContent = treeData.truncated
-      ? "Arborescence tronquée par GitHub : dépôt très volumineux."
+      ? `Arborescence tronquée : dépôt très volumineux (${state.provider}).`
       : "";
     els.treeCount.textContent = `${entries.length.toLocaleString("fr-FR")} entrée${entries.length > 1 ? "s" : ""}`;
 

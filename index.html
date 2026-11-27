@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Git Commit Explorer</title>
-  <meta name="description" content="Explorateur de branches et commits GitHub avec dates et heures précises.">
+  <meta name="description" content="Explorateur de branches et commits GitHub et GitLab avec dates et heures précises.">
   <link rel="stylesheet" href="styles.css">
   <link rel="shortcut icon" href="merge.png" type="image/x-icon">
 </head>
@@ -12,30 +12,31 @@
   <div class="app-shell">
     <header class="topbar">
       <div>
-        <div class="eyebrow">GitHub repository inspector</div>
+        <div class="eyebrow">GitHub &amp; GitLab repository inspector</div>
         <h1>Git Commit Explorer</h1>
         <p class="subtitle">
           Branches, commits, SHA, dates auteur/commit exactes et arborescence des fichiers.
         </p>
       </div>
       <a class="github-link" href="https://github.com" target="_blank" rel="noreferrer">GitHub ↗</a>
+      <a class="github-link" href="https://gitlab.com" target="_blank" rel="noreferrer">GitLab ↗</a>
     </header>
 
     <main>
       <section class="panel repo-loader">
         <form id="repoForm">
           <div class="field grow">
-            <label for="repoUrl">URL du dépôt GitHub</label>
+            <label for="repoUrl">URL du dépôt GitHub ou GitLab</label>
             <input id="repoUrl" name="repoUrl" type="url"
                    placeholder="https://github.com/owner/repository"
                    autocomplete="off" required>
           </div>
 
           <div class="field token-field">
-            <label for="token">Token GitHub <span class="muted">(optionnel)</span></label>
+            <label for="token">Token d’accès <span class="muted">(optionnel)</span></label>
             <div class="password-wrap">
               <input id="token" name="token" type="password"
-                     placeholder="github_pat_…"
+                     placeholder="github_pat_… / glpat-…"
                      autocomplete="off">
               <button id="toggleToken" type="button" class="icon-button" aria-label="Afficher/masquer le token">◉</button>
             </div>
